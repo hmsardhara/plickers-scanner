@@ -60,9 +60,8 @@
     <!-- પ્રશ્ન ક્રમ અને કંટ્રોલ -->
     <div class="px-3 py-2 bg-slate-900/60 border-b border-slate-800 space-y-2">
       <div class="flex items-center justify-between gap-2">
-        <button onclick="changeQ(-1)" class="px-3 py-1.5 bg-slate-800 border border-slate-700 rounded-lg font-bold">◀</button>
-        <div id="qTitle" class="text-xs font-semibold text-center flex-1 truncate text-slate-100">પ્રશ્ન લોડ થાય છે...</div>
-        <button onclick="changeQ(1)" class="px-3 py-1.5 bg-slate-800 border border-slate-700 rounded-lg font-bold">▶</button>
+        <div id="qTitle" class="text-xs font-semibold text-left flex-1 truncate text-slate-100 pl-1">પ્રશ્ન લોડ થાય છે...</div>
+        <button id="nextQBtn" onclick="nextQuestion()" class="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 rounded-lg text-xs font-bold shrink-0">આગળનો પ્રશ્ન ▶</button>
       </div>
       <div class="grid grid-cols-3 gap-2">
         <button id="toggleAnsBtn" onclick="toggleShowAnswer()" class="py-1.5 bg-indigo-600 rounded-lg text-xs font-bold">👁️ જવાબ</button>
@@ -216,10 +215,25 @@
       const res = await fetch(`${GAS_URL}?action=getChapters&fileId=${encodeURIComponent(currentFileId)}`, { redirect: 'follow' });
       const data = await res.json();
       chapters = data.chapters || [];
-      document.getElementById('chSelect').innerHTML = chapters.map(c =>
-        `<option value="${c.sheetName}">${c.chNo}. ${c.chName}</option>`
+
+      const chSelect = document.getElementById('chSelect');
+      chSelect.innerHTML = chapters.map(c =>
+        `<option value="${c.sheetName}" ${c.isCompleted ? 'disabled' : ''}>${c.chNo}. ${c.chName}${c.isCompleted ? ' ✅ (પૂર્ણ)' : ''}</option>`
       ).join('');
-      if (chapters.length > 0) onChapterChange();
+
+      // પ્રથમ અનલોક (બાકી) પ્રકરણ ઓટોમેટિક પસંદ કરવું
+      const firstAvailable = chapters.find(c => !c.isCompleted);
+      if (firstAvailable) {
+        chSelect.value = firstAvailable.sheetName;
+        onChapterChange();
+      } else {
+        questions = [];
+        currentCh = '';
+        document.getElementById('qTitle').innerText = 'તમામ પ્રકરણો પૂર્ણ થઈ ગયા છે (એડમીનમાંથી રીસેટ કરો)';
+        document.getElementById('nextQBtn').disabled = true;
+        document.getElementById('nextQBtn').classList.add('opacity-40');
+        document.getElementById('statusText').innerText = 'બધા પ્રકરણ લોક છે 🔒';
+      }
     }
 
     async function onChapterChange() {
@@ -249,11 +263,24 @@
     }
 
     function updateUI() {
+      const nextBtn = document.getElementById('nextQBtn');
       if (questions.length > 0) {
         const q = questions[activeQIndex] || questions[0];
         document.getElementById('qTitle').innerText = `પ્ર.${activeQIndex + 1}/${questions.length}: ${q.question}`;
+
+        // છેલ્લો પ્રશ્ન હોય તો આગળનું બટન બંધ કરી દેવું
+        if (activeQIndex >= questions.length - 1) {
+          nextBtn.disabled = true;
+          nextBtn.innerText = 'છેલ્લો પ્રશ્ન ✓';
+          nextBtn.className = 'px-3 py-1.5 bg-slate-700 text-slate-400 rounded-lg text-xs font-bold shrink-0 cursor-not-allowed';
+        } else {
+          nextBtn.disabled = false;
+          nextBtn.innerText = 'આગળનો પ્રશ્ન ▶';
+          nextBtn.className = 'px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 rounded-lg text-xs font-bold shrink-0';
+        }
       } else {
         document.getElementById('qTitle').innerText = 'આ પ્રકરણમાં પ્રશ્ન નથી';
+        nextBtn.disabled = true;
       }
 
       const aBtn = document.getElementById('toggleAnsBtn');
@@ -266,7 +293,19 @@
 
       renderScannedList();
     }
-
+// માત્ર આગળના પ્રશ્ન પર જ જવાય (પાછળ કે ફરીથી પ્રથમ પ્રશ્ન પર નહીં)
+    async function nextQuestion() {
+      if (questions.length === 0 || activeQIndex >= questions.length - 1) return;
+      activeQIndex++;
+      showAnswer = false; showLeaderboard = false; pendingSync = {}; allScannedNotified = false;
+      const res = await postToGAS({
+        action: 'setQuizControl',
+        sessionKey: session.sessionKey || session.userCode,
+        activeQIndex, showAnswer: false, showLeaderboard: false, clearResponses: false
+      });
+      scannedResponses = (res.data && res.data.responses) ? res.data.responses : {};
+      updateUI();
+    }
     function renderScannedList() {
       const keys = Object.keys(scannedResponses);
       const count = keys.length;
@@ -328,7 +367,8 @@
     }
 
     async function saveChapterScores() {
-      if (!confirm(`શું તમે ધોરણ ${currentStd} (${currentChTitle}) ના તમામ વિદ્યાર્થીઓના સ્કોર Google Sheet માં સેવ કરવા માંગો છો?`)) {
+      if (!currentCh) return alert('સેવ કરવા માટે કોઈ ચાલુ પ્રકરણ નથી.');
+      if (!confirm(`શું તમે ધોરણ ${currentStd} (${currentChTitle}) ના તમામ વિદ્યાર્થીઓના સ્કોર Google Sheet માં સેવ કરવા માંગો છો? સેવ કર્યા પછી આ પ્રકરણ લોક થઈ જશે.`)) {
         return;
       }
       document.getElementById('statusText').innerText = 'સ્કોર સેવ થાય છે...';
@@ -337,7 +377,8 @@
         sessionKey: session.sessionKey || session.userCode
       });
       alert(res.data ? res.data.message : 'સેવ થઈ ગયું!');
-      document.getElementById('statusText').innerText = 'સ્કોર સેવ થઈ ગયા ✓';
+      // સેવ થતા જ પ્રકરણ લિસ્ટ રિફ્રેશ કરી દેવું જેથી આ પ્રકરણ તરત લોક થઈ જાય
+      await onStdChange();
     }
 
     async function startCamera() {
