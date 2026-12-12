@@ -238,17 +238,39 @@
 
     async function onChapterChange() {
       const sel = document.getElementById('chSelect');
+      if (!sel.value) return;
+
+      // ૧. ફ્રન્ટએન્ડ પર જ ચેક કરવું કે પ્રકરણ પૂર્ણ (લોક) છે કે નહીં
+      const selectedObj = chapters.find(c => c.sheetName === sel.value);
+      if (selectedObj && selectedObj.isCompleted) {
+        lockScannerUI('આ પ્રકરણના ગુણ પહેલેથી જ સેવ થયેલા છે! (એડમીનમાંથી રીસેટ કરો)');
+        return;
+      }
+
       currentCh = sel.value;
       currentChTitle = sel.options[sel.selectedIndex].text;
       document.getElementById('statusText').innerText = 'પ્રશ્નો લોડ થાય છે...';
+
       const res = await fetch(`${GAS_URL}?action=getChapterData&fileId=${encodeURIComponent(currentFileId)}&ch=${encodeURIComponent(currentCh)}`, { redirect: 'follow' });
       const data = await res.json();
+
+      // ૨. સર્વર (Scores શીટ) તરફથી પણ ફરી ખાતરી કરવી
+      if (data.isCompleted) {
+        lockScannerUI('આ પ્રકરણના ગુણ પહેલેથી જ સેવ થયેલા છે! ક્વિઝ શરૂ કરી શકાશે નહીં.');
+        return;
+      }
+
+      // અનલોક હોય તો જ ક્વિઝ શરૂ કરવી
+      document.getElementById('startCamBtn').disabled = false;
+      document.getElementById('startCamBtn').classList.remove('opacity-40', 'cursor-not-allowed');
+
       questions = data.questions || [];
       totalStudents = (data.students || []).length;
       document.getElementById('totalStdCount').innerText = totalStudents;
       activeQIndex = 0; showAnswer = false; showLeaderboard = false;
       scannedResponses = {}; pendingSync = {}; allScannedNotified = false;
       updateUI();
+
       await postToGAS({
         action: 'setQuizControl',
         sessionKey: session.sessionKey || session.userCode,
@@ -262,6 +284,18 @@
       document.getElementById('statusText').innerText = 'બોર્ડ અપડેટ થયું ✓';
     }
 
+    // લોક થયેલા પ્રકરણ માટે સ્કેનર બંધ રાખવાનું ફંક્શન
+    function lockScannerUI(msg) {
+      questions = [];
+      currentCh = '';
+      scanning = false;
+      document.getElementById('qTitle').innerText = '🔒 ' + msg;
+      document.getElementById('statusText').innerText = 'પ્રકરણ લોક છે 🔒';
+      document.getElementById('nextQBtn').disabled = true;
+      document.getElementById('startCamBtn').disabled = true;
+      document.getElementById('startCamBtn').classList.add('opacity-40', 'cursor-not-allowed');
+      alert(msg);
+    }
     function updateUI() {
       const nextBtn = document.getElementById('nextQBtn');
       if (questions.length > 0) {
