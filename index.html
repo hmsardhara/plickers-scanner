@@ -60,7 +60,7 @@
       <select id="chSelect" onchange="onChapterChange()" class="col-span-8 bg-slate-800 border border-slate-700 text-white font-semibold text-xs px-2 py-2 rounded-lg"></select>
     </div>
 
-    <!-- પ્રશ્ન ક્રમ અને કંટ્રોલ (પાછળનો પ્રશ્ન બટન નથી) -->
+    <!-- પ્રશ્ન ક્રમ અને કંટ્રોલ -->
     <div class="px-3 py-2 bg-slate-900/60 border-b border-slate-800 space-y-2">
       <div class="flex items-center justify-between gap-2">
         <div id="qTitle" class="text-xs font-semibold text-left flex-1 truncate text-slate-100 pl-1">પ્રશ્ન લોડ થાય છે...</div>
@@ -86,13 +86,14 @@
       <button id="startCamBtn" onclick="startCamera()" class="absolute px-6 py-3 bg-emerald-600 hover:bg-emerald-500 rounded-2xl font-bold shadow-xl text-base">
         📷 કેમેરા ચાલુ કરો
       </button>
-    </div>
-    <!-- લોક થયેલા પ્રકરણ માટે ફુલ-સ્ક્રીન લોક મેસેજ -->
+
+      <!-- લોક થયેલા પ્રકરણ માટે ફુલ-સ્ક્રીન લોક મેસેજ -->
       <div id="lockOverlay" class="hidden absolute inset-0 bg-slate-950/95 z-20 flex flex-col items-center justify-center p-6 text-center space-y-3">
         <div class="text-5xl">🔒</div>
         <h2 class="text-xl font-black text-rose-400">પ્રકરણ લોક છે!</h2>
         <p id="lockOverlayMsg" class="text-sm text-slate-300 font-semibold"></p>
       </div>
+    </div>
 
     <!-- સ્કેન પ્રગતિ અને બાકી સંખ્યા -->
     <div class="p-2.5 bg-slate-900 border-t border-slate-800 max-h-28 overflow-y-auto">
@@ -190,7 +191,7 @@
       document.getElementById('loginBtn').innerText = 'વેરિફાય થાય છે...';
       document.getElementById('loginErr').innerText = '';
       try {
-        const res = await fetch(`${GAS_URL}?action=login&userCode=${encodeURIComponent(userCode)}&password=${encodeURIComponent(password)}`, { redirect: 'follow' });
+        const res = await fetch(`${GAS_URL}?action=login&userCode=${encodeURIComponent(userCode)}&password=${encodeURIComponent(password)}&_t=${Date.now()}`, { redirect: 'follow' });
         const data = await res.json();
         document.getElementById('loginBtn').innerText = 'લોગિન કરો';
         if (!data.success) {
@@ -204,7 +205,7 @@
         ).join('');
         document.getElementById('loginScreen').classList.add('hidden');
         document.getElementById('mainApp').classList.remove('hidden');
-        onStdChange();
+        await onStdChange();
       } catch (e) {
         document.getElementById('loginBtn').innerText = 'લોગિન કરો';
         document.getElementById('loginErr').innerText = 'એરર: ' + e.message;
@@ -230,7 +231,7 @@
       currentCh = '';
       scannedResponses = {};
       pendingSync = {};
-      stopCameraStream(); // કેમેરા સંપૂર્ણ બંધ કરો
+      stopCameraStream();
 
       document.getElementById('qTitle').innerText = '🔒 ' + msg;
       document.getElementById('statusText').innerText = 'પ્રકરણ લોક છે 🔒';
@@ -239,57 +240,105 @@
       document.getElementById('startCamBtn').disabled = true;
       document.getElementById('startCamBtn').classList.add('opacity-40', 'cursor-not-allowed');
 
-      // કેમેરા ઉપર લોક સ્ક્રીન બતાવો
-      document.getElementById('lockOverlayMsg').innerText = msg;
-      document.getElementById('lockOverlay').classList.remove('hidden');
+      const overlay = document.getElementById('lockOverlay');
+      if (overlay) {
+        document.getElementById('lockOverlayMsg').innerText = msg;
+        overlay.classList.remove('hidden');
+      }
 
       renderScannedList();
       if (showAlert) alert('🔒 ' + msg);
     }
 
-    
+    function unlockScannerUI() {
+      isChapterLocked = false;
+      const overlay = document.getElementById('lockOverlay');
+      if (overlay) overlay.classList.add('hidden');
+      document.getElementById('startCamBtn').disabled = false;
+      document.getElementById('startCamBtn').classList.remove('opacity-40', 'cursor-not-allowed');
+    }
+
+    async function onStdChange() {
+      try {
+        const sel = document.getElementById('stdSelect');
+        if (!sel || sel.options.length === 0) return;
+        currentFileId = sel.value;
+        currentStd = sel.options[sel.selectedIndex].dataset.std;
+        document.getElementById('statusText').innerText = 'પ્રકરણ લોડ થાય છે...';
+        document.getElementById('chSelect').innerHTML = '<option value="">લોડ થાય છે...</option>';
+
+        const res = await fetch(`${GAS_URL}?action=getChapters&fileId=${encodeURIComponent(currentFileId)}&_t=${Date.now()}`, { redirect: 'follow' });
+        const data = await res.json();
+        chapters = data.chapters || [];
+
+        const chSelect = document.getElementById('chSelect');
+        if (chapters.length === 0) {
+          chSelect.innerHTML = '<option value="">કોઈ પ્રકરણ મળ્યું નથી</option>';
+          document.getElementById('statusText').innerText = 'પ્રકરણ નથી';
+          return;
+        }
+
+        chSelect.innerHTML = chapters.map(c =>
+          `<option value="${c.sheetName}">${c.chNo}. ${c.chName}${c.isCompleted ? ' 🔒 (પૂર્ણ)' : ''}</option>`
+        ).join('');
+
+        const firstAvailable = chapters.find(c => !c.isCompleted);
+        if (firstAvailable) {
+          chSelect.value = firstAvailable.sheetName;
+          await onChapterChange();
+        } else {
+          lockScannerUI('આ ધોરણના તમામ પ્રકરણો પૂર્ણ થઈ ગયા છે. ફરી શરૂ કરવા એડમીનમાંથી રીસેટ કરો.', false);
+        }
+      } catch (e) {
+        document.getElementById('statusText').innerText = 'લોડ એરર: ' + e.message;
+      }
+    }
 
     async function onChapterChange() {
-      const sel = document.getElementById('chSelect');
-      if (!sel.value) return;
+      try {
+        const sel = document.getElementById('chSelect');
+        if (!sel || !sel.value) return;
 
-      const selectedObj = chapters.find(c => c.sheetName === sel.value);
-      if (selectedObj && selectedObj.isCompleted) {
-        lockScannerUI('આ પ્રકરણના ગુણ પહેલેથી જ સેવ થયેલા છે! ફરી ક્વિઝ શરૂ કરવા એડમીનમાંથી રીસેટ કરો.', true);
-        return;
+        const selectedObj = chapters.find(c => c.sheetName === sel.value);
+        if (selectedObj && selectedObj.isCompleted) {
+          lockScannerUI('આ પ્રકરણના ગુણ પહેલેથી જ સેવ થયેલા છે! ફરી ક્વિઝ શરૂ કરવા એડમીનમાંથી રીસેટ કરો.', true);
+          return;
+        }
+
+        currentCh = sel.value;
+        currentChTitle = sel.options[sel.selectedIndex].text;
+        document.getElementById('statusText').innerText = 'પ્રશ્નો લોડ થાય છે...';
+
+        const res = await fetch(`${GAS_URL}?action=getChapterData&fileId=${encodeURIComponent(currentFileId)}&ch=${encodeURIComponent(currentCh)}&_t=${Date.now()}`, { redirect: 'follow' });
+        const data = await res.json();
+
+        if (data.isCompleted) {
+          lockScannerUI('આ પ્રકરણના ગુણ પહેલેથી જ સેવ થયેલા છે! ક્વિઝ શરૂ કરી શકાશે નહીં.', true);
+          return;
+        }
+
+        unlockScannerUI();
+        questions = data.questions || [];
+        totalStudents = (data.students || []).length;
+        document.getElementById('totalStdCount').innerText = totalStudents;
+        activeQIndex = 0; showAnswer = false; showLeaderboard = false;
+        scannedResponses = {}; pendingSync = {}; allScannedNotified = false;
+        updateUI();
+
+        await postToGAS({
+          action: 'setQuizControl',
+          sessionKey: session.sessionKey || session.userCode,
+          schoolName: session.schoolName,
+          fileId: currentFileId,
+          selectedStd: currentStd,
+          selectedChapter: currentCh,
+          chapterTitle: currentChTitle,
+          resetSession: true
+        });
+        document.getElementById('statusText').innerText = 'બોર્ડ અપડેટ થયું ✓';
+      } catch (e) {
+        document.getElementById('statusText').innerText = 'પ્રશ્ન લોડ એરર: ' + e.message;
       }
-
-      currentCh = sel.value;
-      currentChTitle = sel.options[sel.selectedIndex].text;
-      document.getElementById('statusText').innerText = 'પ્રશ્નો લોડ થાય છે...';
-
-      const res = await fetch(`${GAS_URL}?action=getChapterData&fileId=${encodeURIComponent(currentFileId)}&ch=${encodeURIComponent(currentCh)}&_t=${Date.now()}`, { redirect: 'follow' });
-      const data = await res.json();
-
-      if (data.isCompleted) {
-        lockScannerUI('આ પ્રકરણના ગુણ પહેલેથી જ સેવ થયેલા છે! ક્વિઝ શરૂ કરી શકાશે નહીં.', true);
-        return;
-      }
-
-      unlockScannerUI();
-      questions = data.questions || [];
-      totalStudents = (data.students || []).length;
-      document.getElementById('totalStdCount').innerText = totalStudents;
-      activeQIndex = 0; showAnswer = false; showLeaderboard = false;
-      scannedResponses = {}; pendingSync = {}; allScannedNotified = false;
-      updateUI();
-
-      await postToGAS({
-        action: 'setQuizControl',
-        sessionKey: session.sessionKey || session.userCode,
-        schoolName: session.schoolName,
-        fileId: currentFileId,
-        selectedStd: currentStd,
-        selectedChapter: currentCh,
-        chapterTitle: currentChTitle,
-        resetSession: true
-      });
-      document.getElementById('statusText').innerText = 'બોર્ડ અપડેટ થયું ✓';
     }
 
     function updateUI() {
