@@ -542,16 +542,7 @@
         overlayEl.width = w; overlayEl.height = h;
         pCtx.drawImage(videoEl, 0, 0, w, h);
 
-        // ઇન્વર્સ કાર્ડ વાંચવા માટે કેમેરા ફ્રેમના કલર ઉલટાવવા
-        const imgData = pCtx.getImageData(0, 0, w, h);
-        const d = imgData.data;
-        for (let i = 0; i < d.length; i += 4) {
-          d[i] = 255 - d[i];         // R
-          d[i + 1] = 255 - d[i + 1]; // G
-          d[i + 2] = 255 - d[i + 2]; // B
-        }
-
-        const markers = detector.detect(imgData);
+        const markers = detector.detect(pCtx.getImageData(0, 0, w, h));
 
         oCtx.clearRect(0, 0, w, h);
         markers.forEach(m => {
@@ -584,7 +575,6 @@
       }
       requestAnimationFrame(tick);
     }
-
     setInterval(async () => {
       if (isSyncing || isChapterLocked || !session || Object.keys(pendingSync).length === 0) return;
       isSyncing = true;
