@@ -55,9 +55,18 @@
     </div>
 
     <!-- ધોરણ અને પ્રકરણ -->
-    <div class="px-3 py-2 bg-slate-900/80 grid grid-cols-12 gap-2 border-b border-slate-800">
-      <select id="stdSelect" onchange="onStdChange()" class="col-span-4 bg-amber-500 text-slate-950 font-black text-xs px-2 py-2 rounded-lg"></select>
-      <select id="chSelect" onchange="onChapterChange()" class="col-span-8 bg-slate-800 border border-slate-700 text-white font-semibold text-xs px-2 py-2 rounded-lg"></select>
+    <!-- ધોરણ, પ્રકરણ અને પ્રશ્ન સંખ્યા -->
+    <div class="px-3 py-2 bg-slate-900/80 grid grid-cols-12 gap-1.5 border-b border-slate-800">
+      <select id="stdSelect" onchange="onStdChange()" class="col-span-3 bg-amber-500 text-slate-950 font-black text-xs px-1.5 py-2 rounded-lg"></select>
+      <select id="chSelect" onchange="onChapterChange()" class="col-span-6 bg-slate-800 border border-slate-700 text-white font-semibold text-xs px-1.5 py-2 rounded-lg"></select>
+      <select id="qCountSelect" onchange="applyQuestionLimit()" class="col-span-3 bg-indigo-600 text-white font-bold text-xs px-1.5 py-2 rounded-lg">
+        <option value="10">10 પ્રશ્ન</option>
+        <option value="20">20 પ્રશ્ન</option>
+        <option value="25">25 પ્રશ્ન</option>
+        <option value="30">30 પ્રશ્ન</option>
+        <option value="40">40 પ્રશ્ન</option>
+        <option value="50">50 પ્રશ્ન</option>
+      </select>
     </div>
 
     <!-- પ્રશ્ન ક્રમ અને કંટ્રોલ -->
@@ -108,7 +117,7 @@
   <script>
     // 👇 અહીં તમારી Google Apps Script ની /exec લિંક પેસ્ટ કરો
     const GAS_URL = "https://script.google.com/macros/s/AKfycbx-Qhvx3gsRG_obUdLimG3wEgZPOuYjWhKKslV1TetbhSmel1RWvv1M5OKL4CtOSdsy0A/exec";
-
+  let allChapterQuestions = [];
     let session = null, chapters = [], questions = [], totalStudents = 0;
     let currentStd = '', currentFileId = '', currentCh = '', currentChTitle = '';
     let activeQIndex = 0, showAnswer = false, showLeaderboard = false;
@@ -301,6 +310,7 @@
 
         const selectedObj = chapters.find(c => c.sheetName === sel.value);
         if (selectedObj && selectedObj.isCompleted) {
+          allChapterQuestions = [];
           lockScannerUI('આ પ્રકરણના ગુણ પહેલેથી જ સેવ થયેલા છે! ફરી ક્વિઝ શરૂ કરવા એડમીનમાંથી રીસેટ કરો.', true);
           return;
         }
@@ -313,32 +323,64 @@
         const data = await res.json();
 
         if (data.isCompleted) {
+          allChapterQuestions = [];
           lockScannerUI('આ પ્રકરણના ગુણ પહેલેથી જ સેવ થયેલા છે! ક્વિઝ શરૂ કરી શકાશે નહીં.', true);
           return;
         }
 
-        unlockScannerUI();
-        questions = data.questions || [];
+        allChapterQuestions = data.questions || [];
         totalStudents = (data.students || []).length;
         document.getElementById('totalStdCount').innerText = totalStudents;
-        activeQIndex = 0; showAnswer = false; showLeaderboard = false;
-        scannedResponses = {}; pendingSync = {}; allScannedNotified = false;
-        updateUI();
 
-        await postToGAS({
-          action: 'setQuizControl',
-          sessionKey: session.sessionKey || session.userCode,
-          schoolName: session.schoolName,
-          fileId: currentFileId,
-          selectedStd: currentStd,
-          selectedChapter: currentCh,
-          chapterTitle: currentChTitle,
-          resetSession: true
-        });
-        document.getElementById('statusText').innerText = 'બોર્ડ અપડેટ થયું ✓';
+        // પસંદ કરેલી પ્રશ્ન સંખ્યા મુજબ ચેક કરીને ક્વિઝ ચાલુ/બંધ કરવી
+        await applyQuestionLimit();
       } catch (e) {
         document.getElementById('statusText').innerText = 'પ્રશ્ન લોડ એરર: ' + e.message;
       }
+    }
+
+    async function applyQuestionLimit() {
+      const selCh = document.getElementById('chSelect');
+      if (!selCh || !selCh.value) return;
+
+      // જો પ્રકરણ લોક (પૂર્ણ) હોય તો કંઈ ન કરવું
+      const selectedObj = chapters.find(c => c.sheetName === selCh.value);
+      if (selectedObj && selectedObj.isCompleted) return;
+
+      const selectedLimit = Number(document.getElementById('qCountSelect').value) || 10;
+
+      // જો શીટમાં જરૂરી સંખ્યામાં પ્રશ્નો ઉપલબ્ધ ન હોય તો સ્ટોપ કરવું
+      if (allChapterQuestions.length < selectedLimit) {
+        lockScannerUI(`જરૂરી સંખ્યામાં પ્રશ્નો ઉપલબ્ધ નથી! (તમે ${selectedLimit} પસંદ કર્યા છે, પણ આ પ્રકરણમાં માત્ર ${allChapterQuestions.length} પ્રશ્નો જ છે.)`, true);
+        return;
+      }
+
+      // પૂરતા પ્રશ્નો હોય તો પસંદ કરેલી સંખ્યા મુજબ ક્વિઝ શરૂ કરવી
+      currentCh = selCh.value;
+      currentChTitle = selCh.options[selCh.selectedIndex].text;
+      unlockScannerUI();
+
+      questions = allChapterQuestions.slice(0, selectedLimit);
+      activeQIndex = 0;
+      showAnswer = false;
+      showLeaderboard = false;
+      scannedResponses = {};
+      pendingSync = {};
+      allScannedNotified = false;
+      updateUI();
+
+      await postToGAS({
+        action: 'setQuizControl',
+        sessionKey: session.sessionKey || session.userCode,
+        schoolName: session.schoolName,
+        fileId: currentFileId,
+        selectedStd: currentStd,
+        selectedChapter: currentCh,
+        chapterTitle: currentChTitle,
+        questionLimit: selectedLimit,
+        resetSession: true
+      });
+      document.getElementById('statusText').innerText = `${selectedLimit} પ્રશ્નો સાથે બોર્ડ અપડેટ થયું ✓`;
     }
 
     function updateUI() {
